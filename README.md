@@ -56,7 +56,10 @@ Problem_Select/
 │  ├─ raw/                  # 원본 기출 PDF (gitignore — 미포함)
 │  └─ questions/            # 원본 크롭 (webapp/q 와 중복, gitignore)
 ├─ supabase/schema.sql      # 클라우드 동기화 DB 스키마 (RLS 포함)
-├─ wrangler.jsonc           # Cloudflare 배포 설정 (SPA 폴백)
+├─ wrangler.jsonc           # Cloudflare 배포 설정 (자산 + Worker 라우팅)
+├─ worker/
+│  ├─ index.js              # 라우팅 Worker — 없는 자산 404 + 클린 URL별 SEO 메타
+│  └─ seo-meta.js           # 문항별 메타 맵 (생성물: scripts/build_seo_meta.py)
 ├─ review.html              # 유형 검수용 내부 도구
 └─ *.md                     # 기획·검증 문서 (mvp-scope, source-validation 등)
 ```
@@ -126,9 +129,27 @@ python -m http.server 8000
 git add -A && git commit -m "..." && git push
 ```
 
-- 배포 설정: `wrangler.jsonc` — `assets.directory: webapp`, `not_found_handling: "single-page-application"`(클린 URL 새로고침·딥링크 시 `index.html` 서빙)
+- 배포 설정: `wrangler.jsonc` — `assets.directory: webapp`, `not_found_handling: "none"`(없는 자산은 자산 서버가 폴백하지 않고 Worker로 넘김) + `binding: "ASSETS"`
+  - 확장자 없는 클린 URL(`/q/…`, `/find` …)은 `worker/index.js` 가 `index.html` 에 URL별 SEO 메타를 입혀 응답한다 → 아래 '문항별 SEO 메타' 참고
 - 도메인 `selecq.com`은 Cloudflare Registrar 등록 + Worker 커스텀 도메인 연결(DNS·SSL 자동)
 - ⚠️ Git 웹훅이 드물게 특정 푸시를 건너뛸 수 있음 → 라이브 미반영 시 빈 커밋 재푸시(`git commit --allow-empty`)로 재트리거
+
+---
+
+## 🔎 문항별 SEO 메타 (Worker)
+
+`webapp/index.html` 은 한 장뿐이라 canonical·title·og:* 가 모두 루트(`/`) 기준이다. 그대로 두면 크롤러는 문항 페이지 782개를 전부 `/` 의 중복 문서로 보고, 공유 미리보기도 모든 문항이 같은 제목·그림이 된다. `worker/index.js` 가 클린 URL 요청에서 **head 만** 골라 바꿔 내려준다(본문·`<base href="/">` 는 그대로).
+
+- `/q/<exam>/<subject>/q<nn>` — 그 문항의 제목·설명·canonical·`og:image`(문항 이미지)·`twitter:*`
+- `/find`·`/custom`·`/exam`·`/privacy` — 각 경로 기준 canonical·`og:url` + 라우트에 맞는 제목·설명
+- 모르는 경로(개인 화면 `/wrong`·`/stats`·`/account`, 없는 문항) — 예전처럼 `index.html` 그대로(SPA 폴백)
+
+메타 원본은 `webapp/data.js` 지만 430KB 를 통째로 번들하지 않고, 필요한 필드만 뽑은 `worker/seo-meta.js`(약 92KB, 생성물)를 쓴다. **`data.js` 나 `sitemap.xml` 을 고치면 재생성할 것.**
+
+```bash
+python scripts/build_seo_meta.py      # worker/seo-meta.js 재생성
+node   scripts/verify_worker_seo.mjs  # Worker fetch 핸들러를 로컬에서 그대로 돌려 검증
+```
 
 ---
 
